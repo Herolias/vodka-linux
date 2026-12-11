@@ -93,6 +93,8 @@ export interface Bootstrap {
   defaultLaunch: LaunchOptions
   definitions: Definition[]
   notice: string | null
+  /** Linux: the runtimes folder (on Windows they sit beside vodka.exe). */
+  runtimesDir?: string | null
 }
 
 export interface UpdateInfo {

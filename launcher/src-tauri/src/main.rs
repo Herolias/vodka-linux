@@ -3,6 +3,8 @@
 mod bindings;
 mod config;
 mod hardware;
+#[cfg(not(windows))]
+mod linux;
 mod pcsetup;
 mod process;
 mod runtimes;
@@ -44,6 +46,9 @@ struct Bootstrap {
     default_launch: LaunchOptions,
     definitions: Vec<settings::Definition>,
     notice: Option<String>,
+    /// Linux: the one folder the runtimes live in (none on Windows, where
+    /// they sit beside vodka.exe).
+    runtimes_dir: Option<PathBuf>,
 }
 
 #[tauri::command]
@@ -59,6 +64,10 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         default_launch: LaunchOptions::default(),
         definitions: settings::definitions(),
         notice,
+        #[cfg(windows)]
+        runtimes_dir: None,
+        #[cfg(not(windows))]
+        runtimes_dir: Some(linux::runtimes_dir()),
     }
 }
 
@@ -148,7 +157,7 @@ fn stop_process(state: State<'_, Launcher>) -> Reply<()> {
 #[tauri::command]
 async fn runtime_status(larp_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
     async_runtime::spawn_blocking(move || {
-        let root = process::runtime_dir(&larp_exe).ok();
+        let root = process::runtime_dir(&larp_exe).ok().map(|root| process::runtimes_root(&root));
         runtimes::list(root.as_deref())
     })
     .await
@@ -168,7 +177,8 @@ fn runtime_operation(
         !state.runner.busy(),
         "Stop the current LARP operation before installing runtimes"
     );
-    let root = process::runtime_dir(exe)?;
+    let root = process::runtimes_root(&process::runtime_dir(exe)?);
+    fs::create_dir_all(&root).with_context(|| format!("Creating {}", root.display()))?;
     action(&root)?;
     Ok(runtimes::list(Some(&root)))
 }
@@ -289,16 +299,26 @@ fn open_link(name: String) -> Reply<()> {
             .find(|(key, _)| *key == name)
             .map(|(_, url)| *url)
             .context("Unknown link")?;
+        open_in_desktop(std::ffi::OsStr::new(url)).context("Opening the link in your browser")
+    })())
+}
+
+/// Opens a folder or a link with the system's own program (Explorer, or
+/// `xdg-open` on Linux).
+fn open_in_desktop(target: &std::ffi::OsStr) -> Result<()> {
+    #[cfg(windows)]
+    {
         let explorer = std::env::var_os("WINDIR")
             .map(PathBuf::from)
             .context("The Windows folder could not be located")?
             .join("explorer.exe");
-        process::command(explorer)
-            .arg(url)
-            .spawn()
-            .context("Opening the link in your browser")?;
+        process::command(explorer).arg(target).spawn()?;
         Ok(())
-    })())
+    }
+    #[cfg(not(windows))]
+    {
+        linux::open(target)
+    }
 }
 
 #[tauri::command]
@@ -306,15 +326,7 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     reply((|| {
         let logs = state.base.join("logs");
         fs::create_dir_all(&logs).context("Creating the logs folder")?;
-        let explorer = std::env::var_os("WINDIR")
-            .map(PathBuf::from)
-            .context("The Windows folder could not be located")?
-            .join("explorer.exe");
-        process::command(explorer)
-            .arg(logs)
-            .spawn()
-            .context("Opening the logs folder")?;
-        Ok(())
+        open_in_desktop(logs.as_os_str()).context("Opening the logs folder")
     })())
 }
 

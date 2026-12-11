@@ -1,5 +1,7 @@
 # VODKA
 
+> **Unofficial Linux fork.** This fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) adds Linux support: `vodka.exe` built on Linux and run in Proton, setup and launch scripts, and the launcher as a Linux program. See [docs/linux.md](docs/linux.md). It is not maintained by skuza, so please don't report Linux problems upstream.
+
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
 
 VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`, an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
@@ -15,7 +17,7 @@ VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`
 ## Requirements
 
 - **An NVIDIA GeForce RTX card.** VODKA is built and tested on NVIDIA only. AMD and Intel cards are not supported: AMD cards often crash in the driver's shader compiler. On AMD, use [LarpCity's AMD build](https://github.com/larpcity/larp/releases).
-- Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2.
+- Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2. On Linux, VODKA runs in Proton (GE-Proton 11-16 or newer): see [docs/linux.md](docs/linux.md).
 - A Direct3D 12 GPU and driver with Shader Model 6.6, Resource Binding Tier 3 for direct descriptor indexing, and support for 32-lane waves. Hardware ray tracing requires DXR. The benchmark below used an RTX 3070 and the Series S preset. Other GPUs, drivers, and the Series X preset may behave differently. [Direct3D 12 descriptor indexing requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability).
 - Microsoft Direct3D 12 Agility SDK 1.620.2 beside the executable. The downloader also offers DLSS, FidelityFX, Streamline, and SDL3 for the features you use.
 
@@ -157,6 +159,8 @@ Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and
 The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, compiles the replacement shaders through Cargo, and writes `dist\vodka-win64`, its ZIP, and `dist\SHA256SUMS.txt`. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
 
 For a launcher build, install Node.js, pnpm, and WebView2. In `launcher\`, run `pnpm install` and `pnpm tauri build`. The packager bundles the launcher as `vodka-launcher.exe` when available.
+
+On Linux, `./linux/build.sh` cross-compiles `vodka.exe` with cargo-xwin, and `--launcher --package` packs it with the scripts and a Linux launcher as `dist/vodka-linux-x64`. See [docs/linux.md](docs/linux.md#building).
 
 ## License and credits
 

@@ -392,9 +392,14 @@ fn status(root: &Path, package: &Package) -> Status {
     }
 }
 
+/// The packages this platform uses: vkd3d-proton (Linux) is its own Direct3D
+/// 12 and never loads Microsoft's Agility SDK.
+fn packages() -> impl Iterator<Item = &'static Package> {
+    PACKAGES.iter().filter(|package| cfg!(windows) || package.id != "agility")
+}
+
 pub fn list(root: Option<&Path>) -> Vec<Status> {
-    PACKAGES
-        .iter()
+    packages()
         .map(|package| {
             if let Some(root) = root {
                 status(root, package)
@@ -576,7 +581,7 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let mut errors = Vec::new();
-    for package in PACKAGES {
+    for package in packages() {
         let current = status(root, package);
         if current.status == State::Missing
             && let Err(error) = install_one(app, &client, root, package, &current)

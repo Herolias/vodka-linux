@@ -609,6 +609,13 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
 
 /// Download, SHA-256 verify, extract, self-replace, and relaunch VODKA from the latest GitHub Release.
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Result<UpdateInfo> {
+    // The release archive is the Windows build (its launcher is a Windows
+    // program): on Linux the new version is installed by hand.
+    if cfg!(not(windows)) {
+        bail!(
+            "Updates install themselves on Windows only. On Linux: git pull and linux/build.sh in your checkout, or extract vodka.exe and shader-replace/ from the new vodka-win64.zip over your VODKA folder (keep its linux/ folder)."
+        );
+    }
     let info = check()?;
     if !info.update_available {
         bail!("VODKA v{} is already up to date", info.current_version);

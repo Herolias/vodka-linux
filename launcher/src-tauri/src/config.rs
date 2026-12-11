@@ -159,6 +159,35 @@ impl Default for Config {
     }
 }
 
+/// Saves and settings.ini when nothing else is chosen: beside the launcher's
+/// config on Windows; on Linux, the folder `linux/run.sh` uses
+/// (`~/.local/share/vodka/data`), so both start the same game.
+fn default_data_dir(base: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        base.join("data")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = base;
+        crate::linux::data_home().join("data")
+    }
+}
+
+/// The shader and pipeline caches when nothing else is chosen (on Linux,
+/// `linux/run.sh`'s, `~/.cache/vodka`).
+fn default_cache_dir(base: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        base.join("cache")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = base;
+        crate::linux::cache_home()
+    }
+}
+
 impl Config {
     pub fn initial(base: &Path) -> Self {
         let from_env = |key| {
@@ -190,6 +219,11 @@ impl Config {
                     dir.join("bin").join("larp.exe"),
                 ]
             })
+            // A launcher built in a checkout (`launcher/src-tauri/target/...`):
+            // the checkout's own vodka.exe build.
+            .chain(beside.into_iter().flat_map(Path::ancestors).take(6).map(|dir| {
+                dir.join("target").join("x86_64-pc-windows-msvc").join("release").join("vodka.exe")
+            }))
             .find(|file| file.is_file())
             .unwrap_or_default();
         let bindings = from_env("LARP_MNK_BINDINGS").unwrap_or_else(|| {
@@ -205,7 +239,7 @@ impl Config {
             if packaged.is_absolute() && packaged.is_dir() {
                 packaged
             } else {
-                base.join("data")
+                default_data_dir(base)
             }
         });
         Self {
@@ -214,7 +248,7 @@ impl Config {
                 larp_exe,
                 data_dir,
                 bindings,
-                cache_dir: from_env("LARP_CACHE_DIR").unwrap_or_else(|| base.join("cache")),
+                cache_dir: from_env("LARP_CACHE_DIR").unwrap_or_else(|| default_cache_dir(base)),
                 shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
             },
             ..Self::default()

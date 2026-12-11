@@ -270,6 +270,16 @@ function larpRootDir(): string {
   return config.paths.larpExe.replace(/[\\/][^\\/]+$/, '')
 }
 
+/** Where the runtimes are installed: beside vodka.exe, or on Linux the folder the backend names. */
+function runtimesRootDir(): string {
+  const exeDir = larpRootDir()
+  return exeDir ? boot?.runtimesDir || exeDir : ''
+}
+
+function joinPath(root: string, child: string): string {
+  return root.startsWith('/') ? `${root}/${child.replace(/\\/g, '/')}` : `${root}\\${child}`
+}
+
 function isBusyProcess(): boolean {
   return starting || !!process?.active
 }
@@ -2389,9 +2399,9 @@ function refreshSettingsViewPreservingFocus(): void {
  * ============================================================================ */
 
 function runtimeFolderFor(pkg: Package): string {
-  const root = larpRootDir()
+  const root = runtimesRootDir()
   if (!root) return ''
-  return pkg.folder ? `${root}\\${pkg.folder}` : root
+  return pkg.folder ? joinPath(root, pkg.folder) : root
 }
 
 function renderRuntimeBadgeHtml(status: string): string {
@@ -2402,7 +2412,7 @@ function renderRuntimeBadgeHtml(status: string): string {
 }
 
 function renderRuntimes(): string {
-  const root = larpRootDir()
+  const root = runtimesRootDir()
   const missingCount = packages.filter(p => p.status === 'Missing').length
   const verifiedCount = packages.filter(p => p.status === 'Verified').length
   const canInstallAll = missingCount > 0 && !!config.paths.larpExe
@@ -2414,7 +2424,8 @@ function renderRuntimes(): string {
           const status = isDownloading ? 'Downloading' : pkg.status
           const installLabel = pkg.status === 'Installed' ? 'Repair' : 'Install'
           const highlight = runtimeHighlights[pkg.id]
-          const folderDisp = pkg.folder ? `${pkg.folder}\\` : '.\\'
+          const sep = boot?.runtimesDir?.startsWith('/') ? '/' : '\\'
+          const folderDisp = pkg.folder ? `${pkg.folder}${sep}` : `.${sep}`
           const dotCls =
             status === 'Verified'
               ? 'ok'
@@ -3145,10 +3156,10 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
 }
 
 async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
-  const root = larpRootDir()
+  const root = runtimesRootDir()
   if (!root) return
   const pkg = packages.find(p => p.id === pkgId)
-  const targetDir = pkg && pkg.status !== 'Missing' && pkg.folder ? `${root}\\${pkg.folder}` : root
+  const targetDir = pkg && pkg.status !== 'Missing' && pkg.folder ? joinPath(root, pkg.folder) : root
   try {
     await open({
       title: pkg ? `${pkg.title} — ${targetDir}` : `Runtime Directory — ${root}`,
@@ -3620,7 +3631,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await refreshRuntimes()
       break
     case 'copy-runtime-dir': {
-      const dir = larpRootDir()
+      const dir = runtimesRootDir()
       if (!dir) break
       await navigator.clipboard.writeText(dir)
       setNotice('Copied runtime directory path.')

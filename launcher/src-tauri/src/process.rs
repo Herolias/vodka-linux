@@ -57,6 +57,12 @@ struct Active {
     kind: Option<Kind>,
     child: Option<Child>,
     cancelled: bool,
+    /// Linux: `linux/run.sh` was asked to end the game (the next Stop kills it).
+    #[cfg_attr(windows, allow(dead_code))]
+    stop_asked: bool,
+    /// Linux: the vodka.exe running in Proton, for a second Stop to kill.
+    #[cfg_attr(windows, allow(dead_code))]
+    vodka_exe: Option<PathBuf>,
 }
 
 #[derive(Clone, Default)]
@@ -65,6 +71,7 @@ pub struct Runner {
 }
 
 pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(path);
     #[cfg(windows)]
     {
@@ -74,6 +81,7 @@ pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn ps_single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
@@ -121,6 +129,7 @@ fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
 /// Silently ensures the NVIDIA driver shader-heap profile is registered for
 /// `vodka.exe` before launching Play; prompts UAC once only when exit code 2
 /// indicates the profile needs administrator privileges to be created/updated.
+#[cfg(windows)]
 fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
     let is_nvidia = crate::hardware::detect()
         .gpu
@@ -150,8 +159,22 @@ pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
         .to_owned())
 }
 
+/// Where the runtimes are installed: beside `vodka.exe` (`root`) on Windows;
+/// on Linux, the folder `linux/get-runtimes.sh` fills (`crate::linux`).
+pub fn runtimes_root(root: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        root.to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        crate::linux::runtimes_dir()
+    }
+}
+
 fn resolve_runtime_dir(root: &Path, game_dir: &Path, subdir: &str, marker: &str) -> Option<PathBuf> {
-    [root.join(subdir), game_dir.join("bin").join(subdir)]
+    [runtimes_root(root).join(subdir), root.join(subdir), game_dir.join("bin").join(subdir)]
         .into_iter()
         .find(|dir| dir.join(marker).is_file())
 }
@@ -170,6 +193,7 @@ fn resolve_mfg_unlocker(
         return Ok(Some(launch.mfg_unlocker.clone()));
     }
     Ok([
+        runtimes_root(root).join("mfg").join("MFGUnlocker.dll"),
         root.join("mfg").join("MFGUnlocker.dll"),
         game_dir.join("bin").join("mfg").join("MFGUnlocker.dll"),
     ]
@@ -272,6 +296,15 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
 /// so a value from an earlier run or the launcher's own environment cannot leak into this one.
 /// Any other `LARP_*` variable is a user's diagnostic or tuning override and passes through.
+/// Every variable the launcher decides about (set, or left unset on purpose).
+#[cfg_attr(windows, allow(dead_code))]
+fn managed_larp_env_keys() -> impl Iterator<Item = &'static str> {
+    MANAGED_LARP_ENV_KEYS
+        .iter()
+        .copied()
+        .chain(SETTINGS.iter().filter_map(|def| def.env))
+}
+
 fn is_managed_larp_env(upper_name: &str) -> bool {
     MANAGED_LARP_ENV_KEYS.contains(&upper_name)
         || SETTINGS
@@ -342,18 +375,19 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     config::validate_path("bindings", &paths.bindings)?;
     let data = config::data_dir(&paths.data_dir)?;
     child.env("LARP_DATA_DIR", data);
+    let runtimes = runtimes_root(root);
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
-        .unwrap_or_else(|| root.join("dlss"));
+        .unwrap_or_else(|| runtimes.join("dlss"));
     let fsr_dir = resolve_runtime_dir(
         root,
         &paths.game_dir,
         "fsr",
         "amd_fidelityfx_loader_dx12.dll",
     )
-    .unwrap_or_else(|| root.join("fsr"));
+    .unwrap_or_else(|| runtimes.join("fsr"));
     let xess_dir = resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess.dll")
         .or_else(|| resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess_fg.dll"))
-        .unwrap_or_else(|| root.join("xess"));
+        .unwrap_or_else(|| runtimes.join("xess"));
     let streamline_dir =
         resolve_runtime_dir(root, &paths.game_dir, "streamline", "sl.interposer.dll");
     child
@@ -427,7 +461,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     if launch.dlss_int8 != "off" {
         let dir = resolve_runtime_dir(root, &paths.game_dir, "dlss-int8", "dlssg_sm86.dll")
-            .unwrap_or_else(|| root.join("dlss-int8"));
+            .unwrap_or_else(|| runtimes_root(root).join("dlss-int8"));
         child
             .env("LARP_DLSS_INT8", &launch.dlss_int8)
             .env("LARP_DLSS_INT8_DIR", dir);
@@ -611,6 +645,24 @@ impl Runner {
         let mut active = self.active.lock().unwrap();
         if active.kind.is_some() {
             active.cancelled = true;
+            #[cfg(not(windows))]
+            {
+                // linux/run.sh ends vodka.exe inside Proton when asked (TERM),
+                // then exits; a second Stop kills the script at once.
+                let ask = !active.stop_asked;
+                if let Some(child) = active.child.as_mut()
+                    && ask
+                    && child.try_wait()?.is_none()
+                    && crate::linux::ask_to_stop(child.id())
+                {
+                    active.stop_asked = true;
+                    return Ok(());
+                }
+                // Asked before and still running: vodka.exe itself, then the script.
+                if let Some(exe) = &active.vodka_exe {
+                    crate::linux::kill_vodka(exe);
+                }
+            }
             if let Some(child) = active.child.as_mut()
                 && child.try_wait()?.is_none()
             {
@@ -658,6 +710,8 @@ impl Runner {
             kind: Some(kind),
             child: None,
             cancelled: false,
+            stop_asked: false,
+            vodka_exe: None,
         };
         drop(active);
         let runner = self.clone();
@@ -724,6 +778,8 @@ impl Runner {
         match kind {
             Kind::Play => {
                 warn_foreign_shaders(config, root, output);
+                // The Linux driver has no such profile (docs/linux.md).
+                #[cfg(windows)]
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
             }
             Kind::Shaders => {
@@ -734,6 +790,9 @@ impl Runner {
                     .arg("--pipelines");
             }
             Kind::Profile => {
+                #[cfg(not(windows))]
+                anyhow::bail!("The NVIDIA shader profile is a Windows driver setting; Linux has none to set.");
+                #[cfg(windows)]
                 first.arg("nvprofile");
             }
         };
@@ -770,13 +829,24 @@ impl Runner {
         Ok(report)
     }
 
-    fn execute(&self, mut command: Command, output: &mut Output, minimize_window: bool) -> Result<RunReport> {
+    fn execute(&self, command: Command, output: &mut Output, minimize_window: bool) -> Result<RunReport> {
+        // Linux: vodka.exe runs inside Proton, through linux/run.sh.
+        #[cfg(not(windows))]
+        let (vodka_exe, command) = (
+            PathBuf::from(command.get_program()),
+            crate::linux::through_proton(&command, managed_larp_env_keys())?,
+        );
+        let mut command = command;
         let mut active = self.active.lock().unwrap();
         ensure!(!active.cancelled, "Operation canceled");
         let mut child = command.spawn().context("Starting vodka.exe")?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         active.child = Some(child);
+        #[cfg(not(windows))]
+        {
+            active.vodka_exe = Some(vodka_exe);
+        }
         drop(active);
 
         if output.status.kind == Kind::Play {

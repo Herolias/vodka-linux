@@ -75,7 +75,19 @@ fn main() {
         avx2.extend(listed(&root, "silk_sources.mk", "SILK_SOURCES_AVX2"));
         avx2.extend(listed(&root, "silk_sources.mk", "SILK_SOURCES_FLOAT_AVX2"));
     }
+    // Cross-compiling for MSVC from a case-sensitive host (Linux, `cargo xwin`): the SDK's headers are
+    // there in lower case (`intsafe.h`), while `silk/x86/NSQ_del_dec_avx2.c` asks for `<Intsafe.h>`. A
+    // header of that name in our own folder includes the real one.
+    let case_shim = (msvc && !cfg!(windows)).then(|| {
+        let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("case-shim");
+        std::fs::create_dir_all(&dir).expect("libopus: case shim folder");
+        std::fs::write(dir.join("Intsafe.h"), "#pragma once\n#include <intsafe.h>\n").expect("libopus: Intsafe.h shim");
+        dir
+    });
     let setup = |b: &mut cc::Build| {
+        if let Some(dir) = &case_shim {
+            b.include(dir);
+        }
         b.include(root.join("include"))
             .include(&root)
             .include(root.join("celt"))
@@ -100,10 +112,13 @@ fn main() {
                 .define("OPUS_X86_MAY_HAVE_AVX2", None);
         }
     };
+    // clang-cl (an MSVC target built with LLVM, as `cargo xwin` does on Linux) takes MSVC's options but, unlike
+    // MSVC, refuses an intrinsic whose instruction set the file was not compiled for.
+    let clang_cl = msvc && cc::Build::new().get_compiler().is_like_clang_cl();
     // SSE4.1: MSVC compiles the intrinsics with no flag (they run only where the processor has them, by the run-time
     // check); other compilers need `-msse4.1`, on those files only.
     if !sse41.is_empty() {
-        if msvc {
+        if msvc && !clang_cl {
             common.extend(sse41);
         } else {
             let mut b = cc::Build::new();
@@ -114,7 +129,7 @@ fn main() {
     if !avx2.is_empty() {
         let mut b = cc::Build::new();
         setup(&mut b);
-        if msvc {
+        if msvc && !clang_cl {
             b.flag("/arch:AVX2");
         } else {
             b.flag("-mavx2").flag("-mfma").flag("-mavx");

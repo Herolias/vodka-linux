@@ -79,10 +79,11 @@ pub fn detect() -> Hardware {
 
 #[cfg(not(windows))]
 pub fn detect() -> Hardware {
+    let gpu = crate::linux::gpu();
     Hardware {
-        gpu: None,
-        vram_bytes: None,
+        vram_bytes: gpu.as_ref().map(|gpu| gpu.vram_bytes as usize).filter(|&bytes| bytes > 0),
+        gpu: gpu.map(|gpu| gpu.name),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
-        os: std::env::consts::OS.to_owned(),
+        os: crate::linux::os_name(),
     }
 }

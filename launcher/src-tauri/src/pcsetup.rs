@@ -102,7 +102,21 @@ fn dword(data: &str) -> Option<u32> {
     u32::from_str_radix(data.trim().trim_start_matches("0x"), 16).ok()
 }
 
+/// Lower-case names of the running processes (Linux: their `comm`, at most
+/// 15 characters).
+#[cfg(not(windows))]
+fn processes() -> Vec<String> {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.path().join("comm")).ok())
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect()
+}
+
 /// Lower-case image names of the running processes.
+#[cfg(windows)]
 fn processes() -> Vec<String> {
     run("tasklist.exe", &["/FO", "CSV", "/NH"])
         .unwrap_or_default()
@@ -198,11 +212,21 @@ fn facts() -> Facts {
 
 #[cfg(not(windows))]
 fn facts() -> Facts {
-    Facts::default()
+    let mut facts = Facts::default();
+    if let Some(gpu) = crate::linux::gpu() {
+        facts.gpu = gpu.name;
+        facts.vendor = gpu.vendor;
+        facts.vram_gb = gpu.vram_bytes as f64 / (1u64 << 30) as f64;
+        facts.nvidia_driver = gpu.nvidia_driver;
+        facts.adapters = gpu.adapters;
+    }
+    facts.ram_gb = crate::linux::ram_bytes().unwrap_or(0) as f64 / (1u64 << 30) as f64;
+    facts
 }
 
 /// NVIDIA's version from the user-mode driver version `a.b.c.d` (e.g.
 /// 32.0.15.7216 → 572.16): the last digit of `c` and the four of `d`.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn nvidia_version(umd: u64) -> (u32, u32) {
     let c = ((umd >> 16) & 0xffff) as u32;
     let d = (umd & 0xffff) as u32;
@@ -587,6 +611,10 @@ const REMAPPERS: &[(&str, &str)] = &[
     ("x360ce.exe", "x360ce"),
     ("joytokey.exe", "JoyToKey"),
     ("antimicrox.exe", "AntiMicroX"),
+    // Linux (process names are cut at 15 characters).
+    ("antimicrox", "AntiMicroX"),
+    ("sc-controller", "SC Controller"),
+    ("input-remapper-", "Input Remapper"),
 ];
 const OVERLAYS: &[(&str, &str)] = &[("rtss.exe", "RivaTuner Statistics Server"), ("msiafterburner.exe", "MSI Afterburner")];
 
@@ -639,8 +667,8 @@ fn free_gb(path: &Path) -> Option<f64> {
 }
 
 #[cfg(not(windows))]
-fn free_gb(_path: &Path) -> Option<f64> {
-    None
+fn free_gb(path: &Path) -> Option<f64> {
+    crate::linux::free_gb(path)
 }
 
 fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
@@ -650,7 +678,8 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
     if facts.ram_gb > 0.0 {
         if facts.ram_gb < 15.0 {
             status = Status::Warn;
-            notes.push(format!("{:.0} GB RAM: 16 GB or more is needed; keep the pagefile System Managed and close other apps.", facts.ram_gb));
+            let keep = if cfg!(windows) { "keep the pagefile System Managed" } else { "keep swap on" };
+            notes.push(format!("{:.0} GB RAM: 16 GB or more is needed; {keep} and close other apps.", facts.ram_gb));
         } else {
             notes.push(format!("{:.0} GB RAM.", facts.ram_gb));
         }
@@ -674,10 +703,16 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     let mut checks = vec![check_gpu(&facts)];
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
-    checks.push(check_pagefile(&facts));
-    checks.extend(check_nvprofile(&facts, exe, root));
-    checks.extend(check_gpu_preference(&facts, exe));
-    checks.extend(check_hags(&facts));
+    // Windows settings: Proton has no pagefile, driver profile, GPU
+    // preference or GPU scheduling of its own to set.
+    if cfg!(windows) {
+        checks.push(check_pagefile(&facts));
+        checks.extend(check_nvprofile(&facts, exe, root));
+        checks.extend(check_gpu_preference(&facts, exe));
+        checks.extend(check_hags(&facts));
+    }
+    #[cfg(not(windows))]
+    checks.extend(check_proton(exe));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
     checks.push(check_controllers(&procs));
@@ -686,10 +721,44 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks
 }
 
+/// Linux: Proton, umu-run and the game's Wine prefix, as
+/// `linux/setup.sh --check` finds them.
+#[cfg(not(windows))]
+fn check_proton(exe: &Path) -> Option<Check> {
+    if !exe.is_file() {
+        return None;
+    }
+    let title = "Proton";
+    let Some(lines) = crate::linux::setup_check(exe) else {
+        return Some(Check::new("proton", title, Status::Bad, "linux/setup.sh was not found beside vodka.exe: keep the linux/ folder of the VODKA package with it."));
+    };
+    let get = |key: &str| lines.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).unwrap_or("");
+    let (proton, umu) = (get("proton"), get("umu-run"));
+    if umu.is_empty() || umu == "MISSING" {
+        return Some(Check::new("proton", title, Status::Bad, "umu-run is not installed (Fedora: sudo dnf install umu-launcher; others: see docs/linux.md)."));
+    }
+    if proton.is_empty() || proton == "MISSING" {
+        return Some(Check::new("proton", title, Status::Bad, "No Proton found: install GE-Proton (e.g. with ProtonUp-Qt) or Proton from Steam, or set PROTONPATH in ~/.config/vodka/linux.env."));
+    }
+    let name = Path::new(proton).file_name().map_or_else(|| proton.to_owned(), |n| n.to_string_lossy().into_owned());
+    let d3dcompiler = get("d3dcompiler");
+    Some(if get("prefix init") != "yes" {
+        Check::new("proton", title, Status::Warn, format!("{name}. The game's Wine prefix is not made yet (one minute, once)."))
+            .fix("Set up Proton", false, false)
+    } else if !d3dcompiler.starts_with("native") {
+        Check::new("proton", title, Status::Warn, format!("{name}. d3dcompiler_47.dll is {d3dcompiler}: ray tracing stays off without Microsoft's."))
+            .fix("Set up Proton", false, false)
+    } else {
+        Check::new("proton", title, Status::Ok, format!("{name}, prefix ready, d3dcompiler_47.dll installed."))
+    })
+}
+
 /// Applies the system fix of check `id` (the preset is the frontend's).
 pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
     let exe = &config.paths.larp_exe;
     match id {
+        #[cfg(not(windows))]
+        "proton" => crate::linux::run_setup(exe),
         "pagefile" => {
             let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
             elevated_powershell(&format!(
@@ -789,7 +858,28 @@ fn story_slots(saves: &Path) -> (usize, u64) {
 /// `extra` (a folder the user picked). VODKA's own `current` is left out.
 pub fn find_saves(current: &Path, extra: Option<&Path>) -> Vec<SaveSource> {
     let mut candidates: Vec<(PathBuf, String)> = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+    #[cfg(windows)]
+    let locals: Vec<PathBuf> = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).into_iter().collect();
+    // Linux: LarpCity's Linux scripts keep their data in ~/.local/share/larp;
+    // a Windows build run in a Wine prefix keeps it in the prefix's AppData.
+    #[cfg(not(windows))]
+    let locals: Vec<PathBuf> = {
+        let share = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .unwrap_or_default();
+        candidates.push((share.join("larp").join("data"), "LarpCity (Linux)".into()));
+        fs::read_dir(&share)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|entry| [entry.path().join("pfx"), entry.path().join("prefix").join("pfx")])
+            .map(|pfx| pfx.join("drive_c/users/steamuser/AppData/Local"))
+            .filter(|local| local.is_dir())
+            .collect()
+    };
+    for local in locals {
         candidates.push((local.join("larp").join("data"), "LarpCity (AppData)".into()));
         for entry in fs::read_dir(&local).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();

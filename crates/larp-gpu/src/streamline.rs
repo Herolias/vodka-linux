@@ -541,11 +541,46 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    // A message that comes every frame is written at its 1st, 10th, 100th...
+    // time with its count, not 30 to 240 times a second. Under Proton,
+    // dxvk-nvapi has no `NvAPI_D3D_SetReflexSync`, so Streamline's Reflex sync
+    // for frame generation reports `setDynamicMFGParams ... failed` at every
+    // present: some 100,000 lines an hour of play.log otherwise.
+    let Some(count) = repeats(text) else { return };
+    let seen = if count > 1 { format!(" (seen {count} times; the next at {})", count * 10) } else { String::new() };
     match kind {
-        2 => tracing::error!("Streamline: {text}"),
-        1 => tracing::warn!("Streamline: {text}"),
-        _ => tracing::debug!("Streamline: {text}"),
+        2 => tracing::error!("Streamline: {text}{seen}"),
+        1 => tracing::warn!("Streamline: {text}{seen}"),
+        _ => tracing::debug!("Streamline: {text}{seen}"),
     }
+}
+
+/// How many times Streamline has sent `text`, its own prefix of clock,
+/// thread and uptime aside (`[13-03-10][streamline][error][tid:672][1s:782ms:849us]`),
+/// when that count is 1 or a power of ten; `None` for the times in between.
+fn repeats(text: &str) -> Option<u64> {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    static SEEN: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+    let mut key = text;
+    for _ in 0..5 {
+        match key.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+            Some((_, rest)) => key = rest,
+            None => break,
+        }
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Bounded: distinct messages are few; past this many, count no more.
+    if seen.len() >= 4096 && !seen.contains_key(key) {
+        return Some(1);
+    }
+    let count = seen.entry(key.to_owned()).or_insert(0);
+    *count += 1;
+    let mut power = 1;
+    while power < *count {
+        power *= 10;
+    }
+    (power == *count).then_some(*count)
 }
 
 fn load(device: &ID3D12Device) -> Result<Api, String> {
