@@ -238,6 +238,8 @@ mkdir -p "$stage/shader-replace" "$stage/linux/tests" "$stage/docs" "$stage/lice
 cp "$exe" "$stage/vodka.exe"
 if [[ -n "$launcher_bin" ]]; then
   cp "$launcher_bin" "$stage/vodka-launcher"
+  # The menu entry's icon (linux/desktop-entry.sh).
+  cp "$REPO_ROOT/launcher/src-tauri/icons/icon.png" "$stage/linux/vodka.png"
 fi
 find "$shaders" -maxdepth 1 -type f -regextype posix-extended \
   -regex '.*/[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface)' \

@@ -86,6 +86,8 @@ Not the same as on Windows:
 
 The launcher builds for Linux as well (`./linux/build.sh --launcher`, packed as `vodka-launcher` beside `vodka.exe` with `--package`). Start it from the package folder, or from a checkout at `launcher/src-tauri/target/release/larp-launcher`; it finds `vodka.exe` beside it or in the checkout's `target/`.
 
+To start it from the application menu, run `./linux/desktop-entry.sh` once in the package folder: it adds **VODKA** (under Games) with its icon, for your user only. Run it again after moving the folder; `--remove` takes the entry out.
+
 On Linux it works through the same scripts:
 
 - **Play** and **Prepare Shaders** run `vodka.exe` through `linux/run.sh --exec`: the same Proton, prefix, `linux.env` and NVIDIA settings as a start from a terminal. The game's log comes into the Console tab. **Stop** ends `vodka.exe` inside Proton and waits for Proton to close (a second Stop ends the script at once).
@@ -121,4 +123,4 @@ To build it you need, besides the tools in [Building](#building): Node.js, [pnpm
 - **Host ray tracing off / shader compile errors:** run `./linux/setup.sh` again (`--force-d3dcompiler` reinstalls the DLL).
 - **The same long stalls every session (NVIDIA):** quit, move `~/.cache/vodka/gl-shader-cache` aside, start again; the driver rebuilds its cache.
 - **Saves from LarpCity:** the launcher's PC Setup imports them (it backs up VODKA's own first). By hand: copy the profile folder (e.g. `7952987A`) from LarpCity's data folder into `~/.local/share/vodka/data`, after backing up VODKA's own.
-- **Tests of the scripts:** `bash linux/tests/proton-selection.sh`, `bash linux/tests/inhibit-idle.sh` and `bash linux/tests/launcher-exec.sh` (no Steam, GPU or game needed).
+- **Tests of the scripts:** `bash linux/tests/proton-selection.sh`, `bash linux/tests/inhibit-idle.sh` and `bash linux/tests/launcher-exec.sh` and `bash linux/tests/desktop-entry.sh` (no Steam, GPU or game needed).
