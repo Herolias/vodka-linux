@@ -1,6 +1,6 @@
 # VODKA
 
-> **Unofficial Linux fork.** This fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) adds Linux support: `vodka.exe` built on Linux and run in Proton, setup and launch scripts, and the launcher as a Linux program. See [docs/linux.md](docs/linux.md). It is not maintained by skuza, so please don't report Linux problems upstream.
+> **Unofficial Linux fork.** This fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) adds Linux support: `vodka.exe` built on Linux and run in Proton, setup and launch scripts, and the launcher as a Linux program. See [docs/linux.md](docs/linux.md). It is not maintained by skuza: please report Linux problems in [this fork's issues](https://github.com/Herolias/vodka/issues), not upstream.
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
 
