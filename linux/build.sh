@@ -170,7 +170,18 @@ fi
 
 export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
 # The Windows release build's CPU baseline (scripts/build-release.ps1).
-export RUSTFLAGS="${RUSTFLAGS:--C target-cpu=x86-64-v3}"
+RUSTFLAGS="${RUSTFLAGS:--C target-cpu=x86-64-v3}"
+# Keep this machine's folders out of the binaries (the source paths of panic
+# messages): home, Cargo's registry and this checkout become /build, /cargo
+# and /vodka. rustc gives the last matching prefix precedence, so the most
+# specific comes last. RUSTFLAGS is split at spaces: a folder with a space in
+# its path keeps its name.
+for remap in "$HOME=/build" "${CARGO_HOME:-$HOME/.cargo}=/cargo" "$REPO_ROOT=/vodka"; do
+  if [[ "$remap" != *[[:space:]]* ]]; then
+    RUSTFLAGS+=" --remap-path-prefix=$remap"
+  fi
+done
+export RUSTFLAGS
 if [[ -z "${VODKA_BUILD_ID:-}" ]] && command -v git >/dev/null 2>&1; then
   if commit="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null)"; then
     export VODKA_BUILD_ID="linux-$commit"

@@ -84,9 +84,16 @@ fn main() {
         std::fs::write(dir.join("Intsafe.h"), "#pragma once\n#include <intsafe.h>\n").expect("libopus: Intsafe.h shim");
         dir
     });
+    // clang-cl (an MSVC target built with LLVM, as `cargo xwin` does on Linux) takes MSVC's options but, unlike
+    // MSVC, refuses an intrinsic whose instruction set the file was not compiled for.
+    let clang_cl = msvc && cc::Build::new().get_compiler().is_like_clang_cl();
     let setup = |b: &mut cc::Build| {
         if let Some(dir) = &case_shim {
             b.include(dir);
+        }
+        // The assertions' `__FILE__` names the sources from the library's own folder, not the build machine's.
+        if clang_cl {
+            b.flag(format!("/clang:-ffile-prefix-map={}=opus", root.display()));
         }
         b.include(root.join("include"))
             .include(&root)
@@ -112,9 +119,6 @@ fn main() {
                 .define("OPUS_X86_MAY_HAVE_AVX2", None);
         }
     };
-    // clang-cl (an MSVC target built with LLVM, as `cargo xwin` does on Linux) takes MSVC's options but, unlike
-    // MSVC, refuses an intrinsic whose instruction set the file was not compiled for.
-    let clang_cl = msvc && cc::Build::new().get_compiler().is_like_clang_cl();
     // SSE4.1: MSVC compiles the intrinsics with no flag (they run only where the processor has them, by the run-time
     // check); other compilers need `-msse4.1`, on those files only.
     if !sse41.is_empty() {

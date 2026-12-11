@@ -159,6 +159,23 @@ impl Default for Config {
     }
 }
 
+/// The checkout's `shaders/replace`, for a launcher run from its own build
+/// folder (`launcher/src-tauri/target/<profile>/`). Found from where the
+/// launcher is, so that no path of the build machine is compiled in; empty
+/// when there is none.
+pub fn source_shaders() -> PathBuf {
+    env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.ancestors()
+                .skip(1)
+                .take(6)
+                .map(|dir| dir.join("shaders").join("replace"))
+                .find(|dir| dir.is_dir())
+        })
+        .unwrap_or_default()
+}
+
 /// Saves and settings.ini when nothing else is chosen: beside the launcher's
 /// config on Windows; on Linux, the folder `linux/run.sh` uses
 /// (`~/.local/share/vodka/data`), so both start the same game.
